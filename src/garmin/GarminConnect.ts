@@ -5,7 +5,7 @@ import _ from 'lodash';
 import { DateTime } from 'luxon';
 import * as fs from 'fs';
 import * as path from 'path';
-import { HttpClient } from '../common/HttpClient';
+import { HttpClient, LoginResult } from '../common/HttpClient';
 import { checkIsDirectory, createDirectory, writeToFile } from '../utils';
 import { UrlClass } from './UrlClass';
 import {
@@ -97,22 +97,33 @@ export default class GarminConnect {
     }
 
     /**
-     * Login to Garmin Connect with provided credentials or those set during construction
+     * Login to Garmin Connect with provided credentials or those set during construction.
+     *
      * @param username - Optional username to override the one in credentials
      * @param password - Optional password to override the one in credentials
-     * @returns The GarminConnect instance for chaining
+     * @returns LoginResult — `{ type: 'success' }` or `{ type: 'mfa_required', loginParams }`.
+     *   When MFA is required, call `verifyMfa(code)` to complete login.
      */
-    async login(username?: string, password?: string): Promise<GarminConnect> {
+    async login(username?: string, password?: string): Promise<LoginResult> {
         if (username && password) {
             this.credentials.username = username;
             this.credentials.password = password;
         }
-        await this.client.login(
+        return this.client.login(
             this.credentials.username,
             this.credentials.password
         );
-        return this;
     }
+
+    /**
+     * Complete MFA verification after login() returned `{ type: 'mfa_required' }`.
+     *
+     * @param mfaCode - The verification code sent to the user's email/phone
+     */
+    async verifyMfa(mfaCode: string): Promise<void> {
+        await this.client.verifyMfa(mfaCode);
+    }
+
     /**
      * Exports OAuth tokens to files in the specified directory
      * @param dirPath - Directory path where token files will be saved

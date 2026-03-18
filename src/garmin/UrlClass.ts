@@ -27,6 +27,22 @@ export class UrlClass {
     get LOGIN_URL() {
         return `${this.GARMIN_SSO}/login`;
     }
+    /** Mobile SSO sign-in page (sets cookies for the mobile API flow). */
+    get MOBILE_SIGNIN_URL() {
+        return `${this.GARMIN_SSO_ORIGIN}/sso/mobile/sso/en/sign-in`;
+    }
+    /** Mobile login JSON API endpoint. */
+    get MOBILE_LOGIN_API() {
+        return `${this.GARMIN_SSO_ORIGIN}/sso/mobile/api/login`;
+    }
+    /** Mobile MFA verification JSON API endpoint. */
+    get MOBILE_MFA_VERIFY_API() {
+        return `${this.GARMIN_SSO_ORIGIN}/sso/mobile/api/mfa/verifyCode`;
+    }
+    /** Service URL used for the mobile login flow. */
+    get MOBILE_SERVICE_URL() {
+        return `https://mobile.integration.${this.domain}/gcm/android`;
+    }
     get OAUTH_URL() {
         return `${this.GC_API}/oauth-service/oauth`;
     }

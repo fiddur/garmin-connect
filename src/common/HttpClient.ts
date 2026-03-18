@@ -4,8 +4,6 @@ import axios, {
     AxiosResponse,
     RawAxiosRequestHeaders
 } from 'axios';
-import FormData from 'form-data';
-import _ from 'lodash';
 import { DateTime } from 'luxon';
 import OAuth from 'oauth-1.0a';
 import qs from 'qs';
@@ -18,14 +16,21 @@ import {
 } from '../garmin/types';
 const crypto = require('crypto');
 
-const CSRF_RE = new RegExp('name="_csrf"\\s+value="(.+?)"');
-const TICKET_RE = new RegExp('ticket=([^"]+)"');
-const ACCOUNT_LOCKED_RE = new RegExp('var statuss*=s*"([^"]*)"');
-const PAGE_TITLE_RE = new RegExp('<title>([^<]*)</title>');
-
 const USER_AGENT_CONNECTMOBILE = 'com.garmin.android.apps.connectmobile';
-const USER_AGENT_BROWSER =
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/117.0.0.0 Safari/537.36';
+
+/** Browser-like headers for SSO pages (mimics a mobile WebView). */
+const SSO_PAGE_HEADERS = {
+    'User-Agent':
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Dest': 'document'
+};
+
+const CLIENT_ID = 'GCM_ANDROID_DARK';
+const SSO_SUCCESSFUL = 'SUCCESSFUL';
+const SSO_MFA_REQUIRED = 'MFA_REQUIRED';
 
 const OAUTH_CONSUMER_URL =
     'https://thegarth.s3.amazonaws.com/oauth_consumer.json';
@@ -33,12 +38,31 @@ const OAUTH_CONSUMER_URL =
 let isRefreshing = false;
 let refreshSubscribers: ((token: string) => void)[] = [];
 
+/** SSO JSON response shape from the mobile login API. */
+interface SsoResponse {
+    serviceTicketId?: string;
+    responseStatus?: {
+        type?: string;
+        message?: string;
+    };
+}
+
+/**
+ * Result returned by login() — either a successful login or
+ * an indication that MFA verification is required.
+ */
+export type LoginResult =
+    | { type: 'success' }
+    | { type: 'mfa_required'; loginParams: Record<string, string> };
+
 export class HttpClient {
     client: AxiosInstance;
     url: UrlClass;
     oauth1Token: IOauth1Token | undefined;
     oauth2Token: IOauth2Token | undefined;
     OAUTH_CONSUMER: IOauth1Consumer | undefined;
+    /** Stored between login() and verifyMfa() for the MFA flow. */
+    private _pendingLoginParams: Record<string, string> | undefined;
 
     constructor(url: UrlClass) {
         this.url = url;
@@ -155,7 +179,7 @@ export class HttpClient {
     }
 
     setCommonHeader(headers: RawAxiosRequestHeaders): void {
-        _.each(headers, (headerValue, key) => {
+        Object.entries(headers).forEach(([key, headerValue]) => {
             this.client.defaults.headers.common[key] = headerValue;
         });
     }
@@ -174,129 +198,142 @@ export class HttpClient {
     }
 
     /**
-     * Login to Garmin Connect
-     * @param username
-     * @param password
-     * @returns {Promise<HttpClient>}
+     * Login to Garmin Connect using the mobile JSON API.
+     *
+     * This mirrors the flow used by garth (Python):
+     *   1. GET the mobile sign-in page to set SSO cookies
+     *   2. POST credentials to the mobile login API (returns JSON)
+     *   3. If SUCCESSFUL → get OAuth1 → exchange for OAuth2
+     *   4. If MFA_REQUIRED → return early so the caller can collect the
+     *      MFA code and call `verifyMfa()` to finish
+     *
+     * @param username  Garmin Connect email
+     * @param password  Garmin Connect password
+     * @returns LoginResult indicating success or MFA required
      */
-    async login(username: string, password: string): Promise<HttpClient> {
+    async login(username: string, password: string): Promise<LoginResult> {
         await this.fetchOauthConsumer();
-        // Step1-3: Get ticket from page.
-        const ticket = await this.getLoginTicket(username, password);
-        // Step4: Oauth1
-        const oauth1 = await this.getOauth1Token(ticket);
-        // TODO: Handle MFA
 
-        // Step 5: Oauth2
-        await this.exchange(oauth1);
-        return this;
-    }
-
-    private async getLoginTicket(
-        username: string,
-        password: string
-    ): Promise<string> {
-        // Step1: Set cookie
-        const step1Params = {
-            clientId: 'GarminConnect',
-            locale: 'en',
-            service: this.url.GC_MODERN
+        const loginParams: Record<string, string> = {
+            clientId: CLIENT_ID,
+            locale: 'en-US',
+            service: this.url.MOBILE_SERVICE_URL
         };
-        const step1Url = `${this.url.GARMIN_SSO_EMBED}?${qs.stringify(
-            step1Params
-        )}`;
-        // console.log('login - step1Url:', step1Url);
-        await this.client.get(step1Url);
 
-        // Step2 Get _csrf
-        const step2Params = {
-            id: 'gauth-widget',
-            embedWidget: true,
-            locale: 'en',
-            gauthHost: this.url.GARMIN_SSO_EMBED
-        };
-        const step2Url = `${this.url.SIGNIN_URL}?${qs.stringify(step2Params)}`;
-        // console.log('login - step2Url:', step2Url);
-        const step2Result = await this.get<string>(step2Url);
-        // console.log('login - step2Result:', step2Result)
-        const csrfRegResult = CSRF_RE.exec(step2Result);
-        if (!csrfRegResult) {
-            throw new Error('login - csrf not found');
-        }
-        const csrf_token = csrfRegResult[1];
-        // console.log('login - csrf:', csrf_token);
-
-        // Step3 Get ticket
-        const signinParams = {
-            id: 'gauth-widget',
-            embedWidget: true,
-            clientId: 'GarminConnect',
-            locale: 'en',
-            gauthHost: this.url.GARMIN_SSO_EMBED,
-            service: this.url.GARMIN_SSO_EMBED,
-            source: this.url.GARMIN_SSO_EMBED,
-            redirectAfterAccountLoginUrl: this.url.GARMIN_SSO_EMBED,
-            redirectAfterAccountCreationUrl: this.url.GARMIN_SSO_EMBED
-        };
-        const step3Url = `${this.url.SIGNIN_URL}?${qs.stringify(signinParams)}`;
-        // console.log('login - step3Url:', step3Url);
-        const step3Form = new FormData();
-        step3Form.append('username', username);
-        step3Form.append('password', password);
-        step3Form.append('embed', 'true');
-        step3Form.append('_csrf', csrf_token);
-        const step3Result = await this.post<string>(step3Url, step3Form, {
-            headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-                Dnt: 1,
-                Origin: this.url.GARMIN_SSO_ORIGIN,
-                Referer: this.url.SIGNIN_URL,
-                'User-Agent': USER_AGENT_BROWSER
-            }
+        // Step 1: Set SSO cookies by visiting the mobile sign-in page
+        await this.client.get(this.url.MOBILE_SIGNIN_URL, {
+            params: { clientId: CLIENT_ID },
+            headers: { ...SSO_PAGE_HEADERS, 'Sec-Fetch-Site': 'none' }
         });
-        // console.log('step3Result:', step3Result)
-        this.handleAccountLocked(step3Result);
-        this.handlePageTitle(step3Result);
-        this.handleMFA(step3Result);
 
-        const ticketRegResult = TICKET_RE.exec(step3Result);
-        if (!ticketRegResult) {
-            throw new Error(
-                'login failed (Ticket not found or MFA), please check username and password'
-            );
-        }
-        const ticket = ticketRegResult[1];
-        return ticket;
-    }
+        // Step 2: Submit credentials via the mobile JSON API
+        const loginResponse = await this.client.post<SsoResponse>(
+            this.url.MOBILE_LOGIN_API,
+            {
+                username,
+                password,
+                rememberMe: false,
+                captchaToken: ''
+            },
+            {
+                params: loginParams,
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...SSO_PAGE_HEADERS
+                }
+            }
+        );
 
-    // TODO: Handle MFA
-    handleMFA(htmlStr: string): void {}
+        const respData = loginResponse?.data ?? loginResponse;
+        const respType = (respData as SsoResponse)?.responseStatus?.type;
 
-    // TODO: Handle Phone number
-    handlePageTitle(htmlStr: string): void {
-        const pageTitileRegResult = PAGE_TITLE_RE.exec(htmlStr);
-        if (pageTitileRegResult) {
-            const title = pageTitileRegResult[1];
-            console.log('login page title:', title);
-            if (_.includes(title, 'Update Phone Number')) {
-                // current I don't know where to update it
-                // See:  https://github.com/matin/garth/issues/19
+        if (respType === SSO_SUCCESSFUL) {
+            const ticket = (respData as SsoResponse).serviceTicketId;
+            if (!ticket) {
                 throw new Error(
-                    "login failed (Update Phone number), please update your phone number, currently I don't know where to update it"
+                    'Login succeeded but no service ticket returned'
                 );
             }
+            await this.completeLogin(ticket);
+            return { type: 'success' };
         }
+
+        if (respType === SSO_MFA_REQUIRED) {
+            // Store loginParams so verifyMfa() can reuse them
+            this._pendingLoginParams = loginParams;
+            return { type: 'mfa_required', loginParams };
+        }
+
+        // Unexpected response
+        const message =
+            (respData as SsoResponse)?.responseStatus?.message ?? '';
+        const detail = respType
+            ? `${respType}: ${message}`
+            : JSON.stringify(respData);
+        throw new Error(`SSO login failed: ${detail}`);
     }
 
-    handleAccountLocked(htmlStr: string): void {
-        const accountLockedRegResult = ACCOUNT_LOCKED_RE.exec(htmlStr);
-        if (accountLockedRegResult) {
-            const msg = accountLockedRegResult[1];
-            console.error(msg);
+    /**
+     * Complete MFA verification and finish login.
+     *
+     * Call this after `login()` returns `{ type: 'mfa_required' }`.
+     *
+     * @param mfaCode  The verification code from email/SMS
+     */
+    async verifyMfa(mfaCode: string): Promise<void> {
+        if (!this._pendingLoginParams) {
+            throw new Error('No pending MFA login. Call login() first.');
+        }
+
+        const loginParams = this._pendingLoginParams;
+
+        const verifyResponse = await this.client.post<SsoResponse>(
+            this.url.MOBILE_MFA_VERIFY_API,
+            {
+                mfaMethod: 'email',
+                mfaVerificationCode: mfaCode,
+                rememberMyBrowser: false,
+                reconsentList: [],
+                mfaSetup: false
+            },
+            {
+                params: loginParams,
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...SSO_PAGE_HEADERS
+                }
+            }
+        );
+
+        const respData = verifyResponse?.data ?? verifyResponse;
+        const respType = (respData as SsoResponse)?.responseStatus?.type;
+
+        if (respType !== SSO_SUCCESSFUL) {
+            const message =
+                (respData as SsoResponse)?.responseStatus?.message ?? '';
+            const detail = respType
+                ? `${respType}: ${message}`
+                : JSON.stringify(respData);
+            throw new Error(`MFA verification failed: ${detail}`);
+        }
+
+        const ticket = (respData as SsoResponse).serviceTicketId;
+        if (!ticket) {
             throw new Error(
-                'login failed (AccountLocked), please open connect web page to unlock your account'
+                'MFA verification succeeded but no service ticket returned'
             );
         }
+
+        this._pendingLoginParams = undefined;
+        await this.completeLogin(ticket);
+    }
+
+    /**
+     * Given a service ticket, obtain OAuth1 + OAuth2 tokens.
+     */
+    private async completeLogin(ticket: string): Promise<void> {
+        const oauth1 = await this.getOauth1Token(ticket);
+        await this.exchange(oauth1);
     }
 
     async refreshOauth2Token() {
