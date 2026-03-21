@@ -4,9 +4,11 @@ import axios, {
     AxiosResponse,
     RawAxiosRequestHeaders
 } from 'axios';
+import { wrapper } from 'axios-cookiejar-support';
 import { DateTime } from 'luxon';
 import OAuth from 'oauth-1.0a';
 import qs from 'qs';
+import { CookieJar } from 'tough-cookie';
 import { UrlClass } from '../garmin/UrlClass';
 import {
     IOauth1,
@@ -71,7 +73,8 @@ export class HttpClient {
 
     constructor(url: UrlClass) {
         this.url = url;
-        this.client = axios.create();
+        const jar = new CookieJar();
+        this.client = wrapper(axios.create({ jar }));
         this.client.interceptors.response.use(
             (response) => response,
             async (error) => {

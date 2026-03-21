@@ -13,7 +13,8 @@
         "strictFunctionTypes": true,
         "strictNullChecks": true,
         "strict": true,
-        "declaration": true
+        "declaration": true,
+        "skipLibCheck": true
     },
     "include": ["src/**/*"]
 }
