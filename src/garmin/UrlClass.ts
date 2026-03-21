@@ -18,6 +18,10 @@ export class UrlClass {
     get GARMIN_SSO_EMBED() {
         return `${this.GARMIN_SSO_ORIGIN}/sso/embed`;
     }
+    /** Portal SSO embed — sets Cloudflare load-balancer cookie (__cflb). */
+    get PORTAL_SSO_EMBED() {
+        return `${this.GARMIN_SSO_ORIGIN}/portal/sso/embed`;
+    }
     get BASE_URL() {
         return `${this.GC_MODERN}/proxy`;
     }

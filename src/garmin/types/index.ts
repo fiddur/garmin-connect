@@ -234,6 +234,8 @@ export interface IGarminTokens {
 export interface IOauth1Token {
     oauth_token: string;
     oauth_token_secret: string;
+    mfa_token?: string;
+    mfa_expiration_timestamp?: string;
 }
 
 export interface IOauth2Token {

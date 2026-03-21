@@ -45,6 +45,9 @@ interface SsoResponse {
         type?: string;
         message?: string;
     };
+    customerMfaInfo?: {
+        mfaLastMethodUsed?: string;
+    };
 }
 
 /**
@@ -63,6 +66,8 @@ export class HttpClient {
     OAUTH_CONSUMER: IOauth1Consumer | undefined;
     /** Stored between login() and verifyMfa() for the MFA flow. */
     private _pendingLoginParams: Record<string, string> | undefined;
+    /** MFA method detected from the login response (e.g. 'email', 'sms'). */
+    private _pendingMfaMethod: string | undefined;
 
     constructor(url: UrlClass) {
         this.url = url;
@@ -261,6 +266,10 @@ export class HttpClient {
         if (respType === SSO_MFA_REQUIRED) {
             // Store loginParams so verifyMfa() can reuse them
             this._pendingLoginParams = loginParams;
+            // Detect MFA method from the login response (e.g. 'email', 'sms')
+            this._pendingMfaMethod =
+                (respData as SsoResponse)?.customerMfaInfo?.mfaLastMethodUsed ??
+                'email';
             return { type: 'mfa_required', loginParams };
         }
 
@@ -287,10 +296,12 @@ export class HttpClient {
 
         const loginParams = this._pendingLoginParams;
 
+        const mfaMethod = this._pendingMfaMethod ?? 'email';
+
         const verifyResponse = await this.client.post<SsoResponse>(
             this.url.MOBILE_MFA_VERIFY_API,
             {
-                mfaMethod: 'email',
+                mfaMethod,
                 mfaVerificationCode: mfaCode,
                 rememberMyBrowser: false,
                 reconsentList: [],
@@ -325,15 +336,33 @@ export class HttpClient {
         }
 
         this._pendingLoginParams = undefined;
+        this._pendingMfaMethod = undefined;
         await this.completeLogin(ticket);
     }
 
     /**
      * Given a service ticket, obtain OAuth1 + OAuth2 tokens.
+     *
+     * Mirrors garth's _complete_login:
+     *   1. Best-effort GET /portal/sso/embed to set Cloudflare LB cookie
+     *   2. Get OAuth1 token via preauthorized endpoint
+     *   3. Exchange OAuth1 for OAuth2 (with audience param on login)
      */
     private async completeLogin(ticket: string): Promise<void> {
+        // Set Cloudflare load-balancer cookie (__cflb) — best-effort
+        try {
+            await this.client.get(this.url.PORTAL_SSO_EMBED, {
+                headers: {
+                    ...SSO_PAGE_HEADERS,
+                    'Sec-Fetch-Site': 'same-origin'
+                }
+            });
+        } catch {
+            // Swallow — this is a best-effort call for session pinning
+        }
+
         const oauth1 = await this.getOauth1Token(ticket);
-        await this.exchange(oauth1);
+        await this.exchange(oauth1, true);
     }
 
     async refreshOauth2Token() {
@@ -357,7 +386,7 @@ export class HttpClient {
         }
         const params = {
             ticket,
-            'login-url': this.url.GARMIN_SSO_EMBED,
+            'login-url': this.url.MOBILE_SERVICE_URL,
             'accepts-mfa-tokens': true
         };
         const url = `${this.url.OAUTH_URL}/preauthorized?${qs.stringify(
@@ -399,13 +428,18 @@ export class HttpClient {
         });
         return oauth;
     }
-    //
-    async exchange(oauth1: IOauth1) {
+    /**
+     * Exchange OAuth1 token for OAuth2 token.
+     *
+     * @param oauth1  The OAuth1 credentials
+     * @param login   When true (initial login), sends `audience` in the POST
+     *                body as required by Garmin's Android flow.
+     */
+    async exchange(oauth1: IOauth1, login = false) {
         const token = {
             key: oauth1.token.oauth_token,
             secret: oauth1.token.oauth_token_secret
         };
-        // console.log('exchange - token:', token);
 
         const baseUrl = `${this.url.OAUTH_URL}/exchange/user/2.0`;
         const requestData = {
@@ -415,19 +449,26 @@ export class HttpClient {
         };
 
         const step5AuthData = oauth1.oauth.authorize(requestData, token);
-        // console.log('login - step5AuthData:', step5AuthData);
         const url = `${baseUrl}?${qs.stringify(step5AuthData)}`;
-        // console.log('exchange - url:', url);
         this.oauth2Token = undefined;
-        const response = await this.post<IOauth2Token>(url, null, {
+
+        // On initial login, include audience and optional mfa_token
+        const body = login
+            ? qs.stringify({
+                  audience: 'GARMIN_CONNECT_MOBILE_ANDROID_DI',
+                  ...(oauth1.token.mfa_token
+                      ? { mfa_token: oauth1.token.mfa_token }
+                      : {})
+              })
+            : null;
+
+        const response = await this.post<IOauth2Token>(url, body, {
             headers: {
                 'User-Agent': USER_AGENT_CONNECTMOBILE,
                 'Content-Type': 'application/x-www-form-urlencoded'
             }
         });
-        // console.log('exchange - response:', response);
         this.oauth2Token = this.setOauth2TokenExpiresAt(response);
-        // console.log('exchange - oauth2Token:', this.oauth2Token);
     }
 
     setOauth2TokenExpiresAt(token: IOauth2Token): IOauth2Token {
