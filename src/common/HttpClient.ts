@@ -352,20 +352,29 @@ export class HttpClient {
      *   3. Exchange OAuth1 for OAuth2 (with audience param on login)
      */
     private async completeLogin(ticket: string): Promise<void> {
-        // Set Cloudflare load-balancer cookie (__cflb) — best-effort
+        // Set Cloudflare load-balancer cookie (__cflb) — best-effort.
+        // Uses a plain axios call to avoid the interceptor's console.error
+        // since Cloudflare often blocks this with 403/challenge pages.
         try {
-            await this.client.get(this.url.PORTAL_SSO_EMBED, {
+            await axios.get(this.url.PORTAL_SSO_EMBED, {
                 headers: {
                     ...SSO_PAGE_HEADERS,
                     'Sec-Fetch-Site': 'same-origin'
-                }
+                },
+                jar: (this.client.defaults as any).jar
             });
+            console.log('🔑 portal/sso/embed: OK (LB cookie set)');
         } catch {
-            // Swallow — this is a best-effort call for session pinning
+            console.log(
+                '🔑 portal/sso/embed: blocked by Cloudflare (non-critical)'
+            );
         }
 
+        console.log('🔑 Getting OAuth1 token...');
         const oauth1 = await this.getOauth1Token(ticket);
+        console.log('🔑 OAuth1 token obtained, exchanging for OAuth2...');
         await this.exchange(oauth1, true);
+        console.log('🔑 OAuth2 token obtained — login complete');
     }
 
     async refreshOauth2Token() {
