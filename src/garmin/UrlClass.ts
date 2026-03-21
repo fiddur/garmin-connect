@@ -33,15 +33,15 @@ export class UrlClass {
     }
     /** Mobile SSO sign-in page (sets cookies for the mobile API flow). */
     get MOBILE_SIGNIN_URL() {
-        return `${this.GARMIN_SSO_ORIGIN}/sso/mobile/sso/en/sign-in`;
+        return `${this.GARMIN_SSO_ORIGIN}/mobile/sso/en/sign-in`;
     }
     /** Mobile login JSON API endpoint. */
     get MOBILE_LOGIN_API() {
-        return `${this.GARMIN_SSO_ORIGIN}/sso/mobile/api/login`;
+        return `${this.GARMIN_SSO_ORIGIN}/mobile/api/login`;
     }
     /** Mobile MFA verification JSON API endpoint. */
     get MOBILE_MFA_VERIFY_API() {
-        return `${this.GARMIN_SSO_ORIGIN}/sso/mobile/api/mfa/verifyCode`;
+        return `${this.GARMIN_SSO_ORIGIN}/mobile/api/mfa/verifyCode`;
     }
     /** Service URL used for the mobile login flow. */
     get MOBILE_SERVICE_URL() {
