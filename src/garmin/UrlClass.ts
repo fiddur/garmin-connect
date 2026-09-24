@@ -25,12 +25,6 @@ export class UrlClass {
     get BASE_URL() {
         return `${this.GC_MODERN}/proxy`;
     }
-    get SIGNIN_URL() {
-        return `${this.GARMIN_SSO}/signin`;
-    }
-    get LOGIN_URL() {
-        return `${this.GARMIN_SSO}/login`;
-    }
     /** Mobile SSO sign-in page (sets cookies for the mobile API flow). */
     get MOBILE_SIGNIN_URL() {
         return `${this.GARMIN_SSO_ORIGIN}/mobile/sso/en/sign-in`;
@@ -64,6 +58,10 @@ export class UrlClass {
     }
     ACTIVITY_BY_ID(activityId: GCActivityId) {
         return `${this.GC_API}/activity-service/activity/${activityId}`;
+    }
+
+    ACTIVITY_IMAGE(activityId: GCActivityId) {
+        return `${this.GC_API}/activity-service/activity/${activityId}/image`;
     }
     get STAT_ACTIVITIES() {
         return `${this.GC_API}/fitnessstats-service/activity`;
@@ -176,7 +174,7 @@ export class UrlClass {
         return `${this.GC_API}/course-service/course`;
     }
 
-    UPDATE_COURSE_GPX_FILE(courseId: number) {
+    SINGLE_COURSE(courseId: number | string) {
         return `${this.GC_API}/course-service/course/${courseId}`;
     }
 

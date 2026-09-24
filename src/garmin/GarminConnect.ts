@@ -9,6 +9,8 @@ import { HttpClient, LoginResult } from '../common/HttpClient';
 import { checkIsDirectory, createDirectory, writeToFile } from '../utils';
 import { UrlClass } from './UrlClass';
 import {
+    CoursePrivacyRule,
+    CreatedCourseResponse,
     ExportFileTypeValue,
     GarminDomain,
     GCGearId,
@@ -19,6 +21,7 @@ import {
     IOauth1Token,
     IOauth2Token,
     ISocialProfile,
+    LoginOptions,
     IUserSettings,
     IWorkout,
     IWorkoutDetail,
@@ -43,6 +46,8 @@ import {
 import { GearData } from './types/gear';
 import { Workout } from './types/workout';
 import {
+    CourseDetailsRequest,
+    CourseDetailsResponse,
     CoursePoint,
     GeoPoint,
     GpxActivityType,
@@ -102,17 +107,27 @@ export default class GarminConnect {
      * @param username - Optional username to override the one in credentials
      * @param password - Optional password to override the one in credentials
      * @returns LoginResult — `{ type: 'success' }` or `{ type: 'mfa_required', loginParams }`.
-     *   When MFA is required, call `verifyMfa(code)` to complete login.
+     *   When MFA is required, call `verifyMfa(code)` to complete login — or pass
+     *   `options.mfaHandler` to have login() prompt for the code and finish itself.
      */
-    async login(username?: string, password?: string): Promise<LoginResult> {
+    async login(
+        username?: string,
+        password?: string,
+        options?: LoginOptions
+    ): Promise<LoginResult> {
         if (username && password) {
             this.credentials.username = username;
             this.credentials.password = password;
         }
-        return this.client.login(
+        const result = await this.client.login(
             this.credentials.username,
             this.credentials.password
         );
+        if (result.type === 'mfa_required' && options?.mfaHandler) {
+            await this.client.verifyMfa(await options.mfaHandler());
+            return { type: 'success' };
+        }
+        return result;
     }
 
     /**
@@ -340,6 +355,32 @@ export default class GarminConnect {
             }
         );
         return response;
+    }
+
+    /**
+     * Uploads a photo to an activity
+     * @param activityId - The ID of the activity to attach the photo to
+     * @param filePath - Path to the image file to upload
+     * @returns Response from the photo upload operation
+     */
+    async uploadActivityPhoto(
+        activityId: GCActivityId,
+        filePath: string
+    ): Promise<unknown> {
+        if (!activityId) throw new Error('Missing activityId');
+        if (!filePath) throw new Error('Missing filePath');
+
+        const fileBuffer = fs.createReadStream(filePath);
+        const form = new FormData();
+        form.append('file', fileBuffer, {
+            filename: path.basename(filePath)
+        });
+
+        return this.client.post(this.url.ACTIVITY_IMAGE(activityId), form, {
+            headers: {
+                'Content-Type': form.getHeaders()['content-type']
+            }
+        });
     }
 
     /**
@@ -829,8 +870,7 @@ export default class GarminConnect {
 
         return await this.client.post(this.url.IMPORT_GPX_FILE, form, {
             headers: {
-                'Content-Type': form.getHeaders()['content-type'],
-                'Content-Length': form.getLengthSync()
+                ...form.getHeaders()
             }
         });
     }
@@ -844,21 +884,24 @@ export default class GarminConnect {
      * @param courseName - Name of the course
      * @param geoPoints - Array of geographical points making up the course
      * @param coursePoints - Optional array of course points (waypoints)
+     * @param privacy - Optional privacy setting for the course, defaults to PRIVATE (2). Use CoursePrivacyRule.PUBLIC (1) for public courses.
      * @returns Response from the course creation operation
      */
     async createCourse(
         activityType: GpxActivityType,
         courseName: string,
         geoPoints: GeoPoint[],
-        coursePoints: CoursePoint[] = []
-    ) {
+        coursePoints: CoursePoint[] = [],
+        privacy: CoursePrivacyRule = CoursePrivacyRule.PRIVATE
+    ): Promise<CreatedCourseResponse> {
         return await this.client.post(
             this.url.CREATE_COURSE_GPX_FILE,
             courseRequestTemplate(
                 activityType,
                 courseName,
                 geoPoints,
-                coursePoints
+                coursePoints,
+                privacy
             ),
             {}
         );
@@ -870,6 +913,73 @@ export default class GarminConnect {
      */
     async listCourses(): Promise<ListCoursesResponse> {
         return this.client.get<ListCoursesResponse>(this.url.LIST_COURSES);
+    }
+
+    /**
+     * Get the details of a course
+     * @param courseId - Course id
+     * @returns Course details
+     */
+    async getCourseDetails(
+        courseId: string | number
+    ): Promise<CourseDetailsResponse> {
+        return this.client.get<CourseDetailsResponse>(
+            this.url.SINGLE_COURSE(courseId)
+        );
+    }
+
+    /**
+     * Edit course privacy
+     * @param courseId - Course Id
+     * @param privacy - Privacy setting for the course, use CoursePrivacyRule.PUBLIC (1) for public courses or CoursePrivacyRule.PRIVATE (2) for private courses. Defaults to PRIVATE.
+     * @returns Course details
+     */
+    async updateCoursePrivacy(
+        courseId: string | number,
+        privacy: CoursePrivacyRule = CoursePrivacyRule.PRIVATE
+    ): Promise<CourseDetailsResponse> {
+        const courseDetails = await this.getCourseDetails(courseId);
+        return this.client.put<CourseDetailsResponse, CourseDetailsRequest>(
+            this.url.SINGLE_COURSE(courseId),
+            {
+                ...courseDetails,
+                rulePK: privacy
+            }
+        );
+    }
+
+    /**
+     * Rename course
+     * @param courseId - Course Id
+     * @param courseName - The new course nname
+     * @returns Course details
+     */
+    async renameCourse(
+        courseId: string | number,
+        courseName: string
+    ): Promise<CourseDetailsResponse> {
+        const courseDetails = await this.getCourseDetails(courseId);
+        return this.client.put<CourseDetailsResponse, CourseDetailsRequest>(
+            this.url.SINGLE_COURSE(courseId),
+            {
+                ...courseDetails,
+                courseName
+            }
+        );
+    }
+
+    /**
+     * Complete update of course
+     * @param courseRequest - the full data of course. Use getCourseDetails to get the existing set
+     * @returns Course details updated
+     */
+    async updateCourse(
+        courseRequest: CourseDetailsRequest
+    ): Promise<CourseDetailsResponse> {
+        return this.client.put<CourseDetailsResponse, CourseDetailsRequest>(
+            this.url.SINGLE_COURSE(courseRequest.courseId),
+            courseRequest
+        );
     }
 
     /**

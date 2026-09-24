@@ -218,6 +218,15 @@ export interface Gear {
     updateDate: string;
 }
 
+export interface LoginOptions {
+    /**
+     * Async handler invoked when Garmin requires multi-factor authentication.
+     * Should resolve to the MFA code (e.g. emailed or app-generated). Required
+     * to log in on a 2FA-enabled account.
+     */
+    mfaHandler?: () => Promise<string>;
+}
+
 export interface IOauth1Consumer {
     key: string;
     secret: string;
@@ -408,31 +417,35 @@ export interface IWorkoutStep {
     stepId: number;
     stepOrder: number;
     stepType: IStepType;
-    childStepId: null;
-    description: null;
-    endCondition: IEndCondition;
-    endConditionValue: number | null;
-    preferredEndConditionUnit: IUnit | null;
-    endConditionCompare: null;
-    targetType: ITargetType;
-    targetValueOne: null;
-    targetValueTwo: null;
-    targetValueUnit: null;
-    zoneNumber: null;
-    secondaryTargetType: null;
-    secondaryTargetValueOne: null;
-    secondaryTargetValueTwo: null;
-    secondaryTargetValueUnit: null;
-    secondaryZoneNumber: null;
-    endConditionZone: null;
-    strokeType: IStrokeType;
-    equipmentType: IEquipmentType;
-    category: null;
-    exerciseName: null;
-    workoutProvider: null;
-    providerExerciseSourceId: null;
-    weightValue: null;
-    weightUnit: null;
+    childStepId?: number | null;
+    description?: string | null;
+    endCondition?: IEndCondition | null;
+    endConditionValue?: number | null;
+    preferredEndConditionUnit?: IUnit | null;
+    endConditionCompare?: string | null;
+    targetType?: ITargetType | null;
+    targetValueOne?: number | null;
+    targetValueTwo?: number | null;
+    targetValueUnit?: IUnit | null;
+    zoneNumber?: number | null;
+    secondaryTargetType?: ITargetType | null;
+    secondaryTargetValueOne?: number | null;
+    secondaryTargetValueTwo?: number | null;
+    secondaryTargetValueUnit?: IUnit | null;
+    secondaryZoneNumber?: number | null;
+    endConditionZone?: number | null;
+    strokeType?: IStrokeType | null;
+    equipmentType?: IEquipmentType | null;
+    category?: string | null;
+    exerciseName?: string | null;
+    workoutProvider?: string | null;
+    providerExerciseSourceId?: string | null;
+    weightValue?: number | null;
+    weightUnit?: { unitKey: string } | null;
+    /** Present on repeat group DTOs (e.g. WorkoutRepeatStepDTO). */
+    numberOfIterations?: number | null;
+    /** Nested child steps for repeat groups. */
+    workoutSteps?: IWorkoutStep[];
 }
 
 export interface IEndCondition {
@@ -476,9 +489,36 @@ export interface IDailyStepsType {
 }
 
 // Export other types
-export * from './activity';
-export * from './gear';
-export * from './gpx';
-export * from './sleep';
-export * from './workout';
-export * from './calendar';
+export {
+    GCActivityId,
+    ActivityType,
+    ActivitySubType,
+    IActivity,
+    IActivityDetails
+} from './activity';
+
+export { GearData } from './gear';
+
+export {
+    GpxActivityType,
+    ImportedGpxResponse,
+    CreatedCourseResponse,
+    CourseRequest,
+    CoursePoint,
+    CourseLine,
+    GeoPoint,
+    ListCoursesResponse,
+    CoursePrivacyRule,
+    CourseDetailsResponse
+} from './gpx';
+export {
+    SleepDTO,
+    SleepMovement,
+    SleepLevels,
+    WellnessEpochRespirationDataDTO,
+    SleepHeartRate,
+    SleepBodyBattery,
+    SleepData
+} from './sleep';
+export { Workout } from './workout';
+export { YearCalendar, MonthCalendar, WeekCalendar } from './calendar';

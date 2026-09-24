@@ -13,6 +13,7 @@ This document provides detailed information about the public API methods availab
 -   [Authentication](#authentication)
     -   [Constructor](#constructor)
     -   [Login](#login)
+    -   [Multi-Factor Authentication (MFA)](#multi-factor-authentication-mfa)
     -   [Session Management](#session-management)
 -   [User Data](#user-data)
     -   [User Profile](#user-profile)
@@ -24,6 +25,7 @@ This document provides detailed information about the public API methods availab
 -   [Workouts](#workouts)
     -   [Managing Workouts](#managing-workouts)
     -   [Workout Scheduling](#workout-scheduling)
+    -   [Export to intervals.icu](#export-to-intervalsicu)
 -   [Health Data](#health-data)
     -   [Steps](#steps)
     -   [Sleep](#sleep)
@@ -71,9 +73,17 @@ You can also provide a configuration file named `garmin.config.json` at your pro
  * Login to Garmin Connect with provided credentials or those set during construction
  * @param username - Optional username to override the one in credentials
  * @param password - Optional password to override the one in credentials
+ * @param options - Optional login options (see MFA below)
  * @returns The GarminConnect instance for chaining
  */
-async login(username?: string, password?: string): Promise<GarminConnect>
+async
+login(
+    username ? : string,
+    password ? : string,
+    options ? : LoginOptions
+)
+:
+Promise < GarminConnect >
 ```
 
 Example:
@@ -83,6 +93,68 @@ await GCClient.login();
 // Or with specific credentials
 await GCClient.login('my.email@example.com', 'MySecretPassword');
 ```
+
+### Multi-Factor Authentication (MFA)
+
+If your Garmin account has 2FA / MFA enabled, login will fail unless you supply an
+`mfaHandler` callback. When Garmin responds with `MFA_REQUIRED`, the library calls your handler, waits for the
+verification code (email or authenticator app), and completes the login.
+
+```js
+/**
+ * @property mfaHandler - Async function that resolves to the MFA verification code.
+ *   Required for accounts with 2FA enabled. If MFA is required and this is omitted,
+ *   login throws: "MFA required but no mfaHandler provided".
+ */
+interface LoginOptions {
+    mfaHandler?: () => Promise<string>;
+}
+```
+
+Example (prompt for the code in a Node.js CLI):
+
+```js
+const readline = require('readline');
+const { GarminConnect } = require('@flow-js/garmin-connect');
+
+const promptMfaCode = () =>
+    new Promise((resolve) => {
+        const rl = readline.createInterface({
+            input: process.stdin,
+            output: process.stdout
+        });
+        rl.question('Enter MFA code: ', (code) => {
+            rl.close();
+            resolve(code);
+        });
+    });
+
+const GCClient = new GarminConnect({
+    username: 'my.email@example.com',
+    password: 'MySecretPassword'
+});
+
+await GCClient.login(undefined, undefined, {
+    mfaHandler: promptMfaCode
+});
+```
+
+You can also pass credentials and the MFA handler together:
+
+```js
+await GCClient.login('my.email@example.com', 'MySecretPassword', {
+    mfaHandler: async () => {
+        // Fetch or prompt for the code (email / authenticator app)
+        return '123456';
+    }
+});
+```
+
+After a successful MFA login, export the OAuth tokens (see [Session Management](#session-management))
+and reuse them with `loadToken` / `loadTokenByFile` on later runs so you do not need to enter an MFA code every time.
+Tokens obtained via MFA may include `mfa_token` and
+`mfa_expiration_timestamp` on the OAuth1 token; these are preserved across
+`exportToken()` / `loadToken()` round-trips.
 
 ### Session Management
 
@@ -320,6 +392,25 @@ const upload = await GCClient.uploadActivity('./some/path/to/file.fit');
 // const uploadId = upload.detailedImportResult.uploadId;
 ```
 
+```js
+/**
+ * Uploads a photo to an activity
+ * @param activityId - The ID of the activity to attach the photo to
+ * @param filePath - Path to the image file to upload
+ * @returns Response from the photo upload operation
+ */
+async uploadActivityPhoto(
+    activityId: GCActivityId,
+    filePath: string
+): Promise<unknown>
+```
+
+Example:
+
+```js
+await GCClient.uploadActivityPhoto(12345678, './my-run-photo.jpg');
+```
+
 ## Workouts
 
 ### Managing Workouts
@@ -421,6 +512,53 @@ async scheduleWorkout(
     scheduleDate: string
 )
 ````
+
+### Export to intervals.icu
+
+Convert a Garmin workout detail into a plain-text description compatible with
+the [intervals.icu workout builder](https://forum.intervals.icu/t/workout-builder/1163). The workout name is omitted so
+you can set it separately on the intervals.icu event.
+
+```js
+/**
+ * Convert a Garmin workout detail into an intervals.icu workout description string.
+ * @param workout - workout detail from getWorkoutDetail() or WorkoutBuilder.build()
+ * @returns intervals.icu description (sections, steps, targets, repeats)
+ */
+toIntervalsIcuDescription(workout
+:
+IWorkoutDetail
+):
+string
+```
+
+Example:
+
+```js
+const {
+    GarminConnect,
+    toIntervalsIcuDescription
+} = require('@flow-js/garmin-connect');
+
+const detail = await GCClient.getWorkoutDetail({ workoutId });
+const description = toIntervalsIcuDescription(detail);
+console.log(description);
+// Warmup
+// - Easy 10m Z2 HR
+//
+// Main Set 4x
+// - 800mtr 5:00/km Pace
+// - 400mtr Z1 HR
+//
+// Cooldown
+// - 10m Z1 HR
+```
+
+See `examples/example-intervals-icu.js` for a full fetch-and-convert example.
+
+Supported mappings include time and distance durations, lap press, pace / HR / power / cadence targets, section headers
+(`Warmup`, `Main Set`, `Cooldown`), and repeat groups (`Main Set Nx`). Strength steps and unsupported end conditions
+(calories, HR threshold, reps) are emitted as descriptive cue text.
 
 ## Health Data
 
