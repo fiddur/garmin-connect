@@ -1,12 +1,14 @@
 # Garmin Connect
 
-This is a fork of https://github.com/Pythe1337N/garmin-connect which was inspired by [https://github.com/matin/garth](https://github.com/matin/garth). Many thanks to contributors.
+This is [fiddur](https://github.com/fiddur)'s fork of [@flow-js/garmin-connect](https://github.com/florianpasteur/garmin-connect), published as `@fiddur/garmin-connect`. It adds a two-step MFA login (`login()` returns `{ type: 'mfa_required' }`, then `verifyMfa(code)`) for servers that cannot block on a callback, alongside upstream's `mfaHandler` option.
+
+That in turn is a fork of https://github.com/Pythe1337N/garmin-connect which was inspired by [https://github.com/matin/garth](https://github.com/matin/garth). Many thanks to contributors.
 
 ---
 
 A JavaScript library for accessing and managing your Garmin Connect data. It comes with methods to get and set information in your Garmin account, and also supports [custom requests](#custom-requests) using `GET`, `POST`, and `PUT` so you can cover additional needs.
 
-This document provides detailed information about the public API methods available in the `@flow-js/garmin-connect` library.
+This document provides detailed information about the public API methods available in the `@fiddur/garmin-connect` library.
 
 ## Table of Contents
 
@@ -45,7 +47,7 @@ This document provides detailed information about the public API methods availab
 Create a new instance of the Garmin Connect client.
 
 ```js
-const { GarminConnect } = require('@flow-js/garmin-connect');
+const { GarminConnect } = require('@fiddur/garmin-connect');
 
 // Create a new Garmin Connect Client with credentials
 const GCClient = new GarminConnect({
@@ -115,7 +117,7 @@ Example (prompt for the code in a Node.js CLI):
 
 ```js
 const readline = require('readline');
-const { GarminConnect } = require('@flow-js/garmin-connect');
+const { GarminConnect } = require('@fiddur/garmin-connect');
 
 const promptMfaCode = () =>
     new Promise((resolve) => {
@@ -538,7 +540,7 @@ Example:
 const {
     GarminConnect,
     toIntervalsIcuDescription
-} = require('@flow-js/garmin-connect');
+} = require('@fiddur/garmin-connect');
 
 const detail = await GCClient.getWorkoutDetail({ workoutId });
 const description = toIntervalsIcuDescription(detail);
